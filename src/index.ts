@@ -13,11 +13,10 @@ import "./index.scss";
 export default class MCPDocPlugin extends Plugin {
 
     private externalAPIPort: number = 8765;
-    private httpServer: any = null;
-    private webSocketServer: any = null;
     private connectedClients: Set<WebSocket> = new Set();
     private apiBaseUrl: string = "";
     private webSocketUrl: string = "";
+    private isBrowserEnv: boolean = true;
 
     onload() {
         // 添加顶部栏按钮
@@ -39,11 +38,11 @@ export default class MCPDocPlugin extends Plugin {
             },
         });
 
-        // 启动外部API服务
-        this.startExternalAPIServer();
-
         // 注册全局事件监听
         this.registerGlobalEvent();
+
+        // 启动外部API服务（浏览器环境下只使用浏览器可用的功能）
+        this.startExternalAPIServer();
 
         console.log("MCP Doc Plugin loaded");
     }
@@ -59,29 +58,11 @@ export default class MCPDocPlugin extends Plugin {
     }
 
     /**
-     * 获取网络IP地址
+     * 获取网络IP地址（浏览器环境实现）
      */
     private getNetworkIP(): string {
-        try {
-            const os = require('os');
-            const interfaces = os.networkInterfaces();
-            
-            for (const devName in interfaces) {
-                const iface = interfaces[devName];
-                if (!iface) continue;
-                
-                for (const alias of iface) {
-                    if (alias.family === 'IPv4' && !alias.internal) {
-                        return alias.address;
-                    }
-                }
-            }
-            
-            return 'localhost';
-        } catch (error) {
-            console.error("Failed to get network IP:", error);
-            return 'localhost';
-        }
+        // 浏览器环境下无法直接获取网络IP，使用location.hostname
+        return window.location.hostname || 'localhost';
     }
 
     /**
@@ -98,93 +79,14 @@ export default class MCPDocPlugin extends Plugin {
             // 注册SiYuan URL处理
             this.registerSiyuanURLHandler();
 
-            // 创建HTTP服务器
-            this.httpServer = require('http').createServer((req, res) => {
-                res.setHeader('Access-Control-Allow-Origin', '*');
-                res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-                res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+            // 在浏览器环境下，我们无法创建HTTP或WebSocket服务器
+            // 只使用客户端功能（postMessage, custom events等）
+            console.log("MCP Doc Plugin: Running in browser environment, server features disabled");
 
-                if (req.method === 'OPTIONS') {
-                    res.writeHead(200);
-                    res.end();
-                    return;
-                }
-
-                const url = new URL(req.url, `http://localhost:${this.externalAPIPort}`);
-                const pathParts = url.pathname.split('/').filter(Boolean);
-
-                if (pathParts.length >= 2 && pathParts[0] === 'mcp-doc-plugin') {
-                    const command = pathParts[1];
-                    const params = Object.fromEntries(url.searchParams);
-
-                    try {
-                        const result = this.executeMCPCommand(command, params);
-                        res.writeHead(200, { 'Content-Type': 'application/json' });
-                        res.end(JSON.stringify({ success: true, data: result }));
-                    } catch (error) {
-                        res.writeHead(500, { 'Content-Type': 'application/json' });
-                        res.end(JSON.stringify({ success: false, error: error.message }));
-                    }
-                } else {
-                    res.writeHead(404, { 'Content-Type': 'application/json' });
-                    res.end(JSON.stringify({ success: false, error: 'Not found' }));
-                }
-            });
-
-            // 启动HTTP服务器并绑定到0.0.0.0
+            // 设置API基础URL
             const networkIP = this.getNetworkIP();
             this.apiBaseUrl = `http://${networkIP}:${this.externalAPIPort}`;
-            
-            this.httpServer.listen(this.externalAPIPort, '0.0.0.0', () => {
-                console.log(`MCP Doc Plugin: HTTP API available at ${this.apiBaseUrl}`);
-            });
-            
-            // 创建并启动WebSocket服务器
-            this.webSocketServer = require('ws').Server({
-                server: this.httpServer,
-                path: '/mcp-doc-plugin/ws'
-            });
-            
             this.webSocketUrl = `ws://${networkIP}:${this.externalAPIPort}/mcp-doc-plugin/ws`;
-            
-            this.webSocketServer.on('connection', (ws: WebSocket) => {
-                this.connectedClients.add(ws);
-                console.log('MCP Doc Plugin: WebSocket client connected');
-                
-                ws.on('message', (message: string) => {
-                    try {
-                        const data = JSON.parse(message);
-                        if (data.type === 'mcp-doc-api-call') {
-                            const { command, params, id } = data;
-                            const result = this.executeMCPCommand(command, params);
-                            
-                            ws.send(JSON.stringify({
-                                type: 'mcp-doc-api-response',
-                                id: id,
-                                result: result
-                            }));
-                        }
-                    } catch (error) {
-                        console.error('MCP Doc Plugin: Error handling WebSocket message:', error);
-                        ws.send(JSON.stringify({
-                            type: 'mcp-doc-api-error',
-                            error: error.message
-                        }));
-                    }
-                });
-                
-                ws.on('close', () => {
-                    this.connectedClients.delete(ws);
-                    console.log('MCP Doc Plugin: WebSocket client disconnected');
-                });
-                
-                ws.on('error', (error) => {
-                    console.error('MCP Doc Plugin: WebSocket error:', error);
-                    this.connectedClients.delete(ws);
-                });
-            });
-            
-            console.log(`MCP Doc Plugin: WebSocket API available at ${this.webSocketUrl}`);
             
             // 显示API信息
             this.showAPIInfo();
@@ -204,18 +106,6 @@ export default class MCPDocPlugin extends Plugin {
                 client.close();
             });
             this.connectedClients.clear();
-            
-            // 关闭WebSocket服务器
-            if (this.webSocketServer) {
-                this.webSocketServer.close();
-                this.webSocketServer = null;
-            }
-            
-            // 关闭HTTP服务器
-            if (this.httpServer) {
-                this.httpServer.close();
-                this.httpServer = null;
-            }
             
             // 清理全局API对象
             this.cleanupGlobalAPI();
