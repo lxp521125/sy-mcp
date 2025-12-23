@@ -1,0 +1,36 @@
+{
+  "name": "mcp-doc-plugin",
+  "version": "0.1.0",
+  "description": "A plugin for operating documents using MCP tools",
+  "main": "index.js",
+  "scripts": {
+    "dev": "webpack --mode development --watch",
+    "build": "webpack --mode production",
+    "lint": "eslint . --ext .ts,.tsx",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": [
+    "siyuan",
+    "plugin",
+    "mcp",
+    "document"
+  ],
+  "author": "Your Name",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "copy-webpack-plugin": "^13.0.1",
+    "css-loader": "^6.8.1",
+    "esbuild-loader": "^4.4.1",
+    "eslint": "^8.45.0",
+    "mini-css-extract-plugin": "^2.9.4",
+    "sass": "^1.64.2",
+    "sass-loader": "^13.3.2",
+    "siyuan": "^1.1.7",
+    "style-loader": "^3.3.3",
+    "ts-loader": "^9.5.4",
+    "typescript": "^5.1.6",
+    "webpack": "^5.88.2",
+    "webpack-cli": "^5.1.4"
+  }
+}

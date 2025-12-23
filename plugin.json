@@ -1,0 +1,36 @@
+{
+  "name": "mcp-doc-plugin",
+  "author": "Your Name",
+  "url": "https://github.com/yourusername/mcp-doc-plugin",
+  "version": "0.1.0",
+  "minAppVersion": "3.5.1",
+  "backends": [
+    "windows",
+    "linux",
+    "darwin",
+    "all"
+  ],
+  "frontends": [
+    "desktop",
+    "browser-desktop",
+    "all"
+  ],
+  "disabledInPublish": false,
+  "displayName": {
+    "default": "MCP Doc Plugin",
+    "zh_CN": "MCP文档插件"
+  },
+  "description": {
+    "default": "A plugin for operating documents using MCP tools",
+    "zh_CN": "使用MCP工具操作文档的插件"
+  },
+  "readme": {
+    "default": "README.md",
+    "zh_CN": "README_zh_CN.md"
+  },
+  "keywords": [
+    "mcp",
+    "document",
+    "operation"
+  ]
+}
