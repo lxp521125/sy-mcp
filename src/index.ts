@@ -5,11 +5,17 @@ import {
     Menu,
     fetchPost,
     Protyle,
-    IMenuItem
+    IMenuItem,
+    fetchGet
 } from "siyuan";
 import "./index.scss";
 
 export default class MCPDocPlugin extends Plugin {
+
+    private externalAPIPort: number = 8765;
+    private httpServer: any = null;
+    private connectedClients: Set<WebSocket> = new Set();
+    private apiBaseUrl: string = "";
 
     onload() {
         // 添加顶部栏按钮
@@ -31,6 +37,12 @@ export default class MCPDocPlugin extends Plugin {
             },
         });
 
+        // 启动外部API服务
+        this.startExternalAPIServer();
+
+        // 注册全局事件监听
+        this.registerGlobalEvent();
+
         console.log("MCP Doc Plugin loaded");
     }
 
@@ -39,7 +51,371 @@ export default class MCPDocPlugin extends Plugin {
     }
 
     onunload() {
+        // 停止外部API服务
+        this.stopExternalAPIServer();
         console.log("MCP Doc Plugin unloaded");
+    }
+
+    /**
+     * 启动外部API服务
+     */
+    private startExternalAPIServer() {
+        try {
+            // 创建全局API对象，允许外部脚本访问
+            this.createGlobalAPI();
+            
+            // 初始化WebSocket客户端支持
+            this.initWebSocketClient();
+            
+            // 注册SiYuan URL处理
+            this.registerSiyuanURLHandler();
+
+            // 设置API基础URL
+            this.apiBaseUrl = `http://localhost:${this.externalAPIPort}`;
+            
+            // 显示API信息
+            this.showAPIInfo();
+            console.log(`MCP Doc Plugin: External API available at ${this.apiBaseUrl}`);
+        } catch (error) {
+            console.error("Failed to start external API server:", error);
+            showMessage("Failed to start external API server", 3000, "error");
+        }
+    }
+
+    /**
+     * 停止外部API服务
+     */
+    private stopExternalAPIServer() {
+        try {
+            // 关闭所有WebSocket连接
+            this.connectedClients.forEach(client => {
+                client.close();
+            });
+            this.connectedClients.clear();
+            
+            if (this.httpServer) {
+                this.httpServer.close();
+                this.httpServer = null;
+            }
+            
+            // 清理全局API对象
+            this.cleanupGlobalAPI();
+            
+            console.log("MCP Doc Plugin: External API server stopped");
+        } catch (error) {
+            console.error("Failed to stop external API server:", error);
+        }
+    }
+    
+    /**
+     * 显示API信息
+     */
+    private showAPIInfo() {
+        const usageExamples = `
+<div class="fn__flex fn__items-center">
+    <div class="fn__size-14 fn__text-muted fn__flex-shrink-0" style="width: 100px;">HTTP 请求:</div>
+    <div class="fn__flex-1 fn__text-left fn__text-mono">
+        GET ${this.apiBaseUrl}/mcp-doc-plugin/searchDocs?query=test&type=all
+    </div>
+</div>
+<div class="fn__hr"></div>
+<div class="fn__flex fn__items-center">
+    <div class="fn__size-14 fn__text-muted fn__flex-shrink-0" style="width: 100px;">WebSocket 连接:</div>
+    <div class="fn__flex-1 fn__text-left fn__text-mono">
+        ws://localhost:${this.externalAPIPort}
+    </div>
+</div>
+<div class="fn__hr"></div>
+<div class="fn__flex fn__items-center">
+    <div class="fn__size-14 fn__text-muted fn__flex-shrink-0" style="width: 100px;">WebSocket 消息:</div>
+    <div class="fn__flex-1 fn__text-left fn__text-mono">
+        {"type": "mcp-doc-api-call", "command": "searchDocs", "params": {"query": "test"}, "id": "123"}
+    </div>
+</div>
+<div class="fn__hr"></div>
+<div class="fn__flex fn__items-center">
+    <div class="fn__size-14 fn__text-muted fn__flex-shrink-0" style="width: 100px;">postMessage 调用:</div>
+    <div class="fn__flex-1 fn__text-left fn__text-mono">
+        window.postMessage({type: 'mcp-doc-plugin', command: 'searchDocs', params: {query: 'test'}, id: '123'}, '*')
+    </div>
+</div>
+<div class="fn__hr"></div>
+<div class="fn__flex fn__items-center">
+    <div class="fn__size-14 fn__text-muted fn__flex-shrink-0" style="width: 100px;">SiYuan URL:</div>
+    <div class="fn__flex-1 fn__text-left fn__text-mono">
+        siyuan://mcp-doc-plugin/searchDocs?query=test&type=all
+    </div>
+</div>
+<div class="fn__hr"></div>
+<div class="fn__flex fn__items-center">
+    <div class="fn__size-14 fn__text-muted fn__flex-shrink-0" style="width: 100px;">JavaScript API:</div>
+    <div class="fn__flex-1 fn__text-left fn__text-mono">
+        window.MCPDocAPI.searchDocs({query: 'test', type: 'all'})
+    </div>
+</div>
+`;
+        
+        const dialog = new Dialog({
+            title: "MCP Doc API 信息",
+            content: `<div class="b3-dialog__content">
+    <div class="fn__flex fn__items-center fn__justify-center">
+        <div class="fn__size-18 fn__font-bold">MCP 文档 API</div>
+    </div>
+    <div class="fn__hr"></div>
+    <div class="fn__flex fn__items-center">
+        <div class="fn__size-14 fn__text-muted fn__flex-shrink-0" style="width: 100px;">API 地址:</div>
+        <div class="b3-label">${this.apiBaseUrl}</div>
+    </div>
+    <div class="fn__hr"></div>
+    <div class="fn__flex fn__items-center">
+        <div class="fn__size-14 fn__text-muted fn__flex-shrink-0" style="width: 100px;">WebSocket:</div>
+        <div class="b3-label">ws://localhost:${this.externalAPIPort}</div>
+    </div>
+    <div class="fn__hr"></div>
+    <div class="fn__flex fn__items-center">
+        <div class="fn__size-14 fn__text-muted fn__flex-shrink-0" style="width: 100px;">SiYuan URL:</div>
+        <div class="b3-label">siyuan://mcp-doc-plugin/</div>
+    </div>
+    <div class="fn__hr"></div>
+    <div class="fn__flex fn__items-center">
+        <div class="fn__size-14 fn__text-muted fn__flex-shrink-0" style="width: 100px;">支持命令:</div>
+        <div class="fn__flex-1 fn__text-left">searchDocs, downloadDoc, getDocDetail, manageDoc, createTopic, assignTopic</div>
+    </div>
+    <div class="fn__hr"></div>
+    <div class="fn__size-16 fn__font-bold">使用示例:</div>
+    ${usageExamples}
+</div>`,
+            width: "600px",
+            height: "auto",
+            actions: [
+                {
+                    label: "关闭",
+                    type: "primary",
+                }
+            ]
+        });
+    }
+
+    /**
+     * 初始化WebSocket客户端支持
+     */
+    private initWebSocketClient() {
+        try {
+            // 检查是否支持WebSocket
+            if (typeof WebSocket !== 'undefined') {
+                console.log("MCP Doc Plugin: WebSocket client support initialized");
+            } else {
+                console.log("WebSocket not supported, falling back to alternative API");
+            }
+        } catch (error) {
+            console.error("Failed to initialize WebSocket client support:", error);
+        }
+        
+        // 使用postMessage作为替代方案
+        window.addEventListener('message', (event) => {
+            this.handleExternalMessage(event);
+        });
+        
+        // 使用自定义事件来允许外部应用调用API
+        window.addEventListener('mcp-doc-api-call', (event: Event) => {
+            const customEvent = event as CustomEvent;
+            this.handleCustomEvent(customEvent);
+        });
+    }
+    
+    /**
+     * 注册SiYuan URL处理
+     */
+    private registerSiyuanURLHandler() {
+        // 监听SiYuan URL事件
+        this.eventBus.on('open-siyuan-url-plugin', (data: {url: string}) => {
+            const url = new URL(data.url);
+            if (url.pathname.startsWith('/mcp-doc-plugin/')) {
+                this.handleSiyuanURL(url);
+            }
+        });
+    }
+
+    /**
+     * 创建全局API对象
+     */
+    private createGlobalAPI() {
+        // 创建全局API对象，允许外部脚本访问
+        const mcpAPI = {
+            searchDocs: (params: any) => this.executeMCPCommand("searchDocs", params),
+            downloadDoc: (params: any) => this.executeMCPCommand("downloadDoc", params),
+            getDocDetail: (params: any) => this.executeMCPCommand("getDocDetail", params),
+            manageDoc: (params: any) => this.executeMCPCommand("manageDoc", params),
+            createTopic: (params: any) => this.executeMCPCommand("createTopic", params),
+            assignTopic: (params: any) => this.executeMCPCommand("assignTopic", params),
+            getAPIInfo: () => this.getAPIInfo(),
+            connectWebSocket: (url: string) => this.connectWebSocket(url),
+            getAPIBaseUrl: () => this.apiBaseUrl,
+            getWebSocketUrl: () => `ws://localhost:${this.externalAPIPort}`
+        };
+
+        // 将API对象暴露到全局
+        (window as any).MCPDocAPI = mcpAPI;
+        console.log("MCP Doc Plugin: Global API created");
+    }
+
+    /**
+     * 清理全局API对象
+     */
+    private cleanupGlobalAPI() {
+        delete (window as any).MCPDocAPI;
+    }
+
+    /**
+     * 处理外部消息
+     */
+    private handleExternalMessage(event: MessageEvent) {
+        try {
+            const data = JSON.parse(event.data);
+            
+            if (data.type === 'mcp-doc-plugin') {
+                const { command, params, id } = data;
+                
+                // 执行相应的命令
+                const result = this.executeMCPCommand(command, params);
+                
+                // 返回结果
+                event.source.postMessage({
+                    type: 'mcp-doc-plugin-response',
+                    id: id,
+                    result: result
+                }, '*');
+            }
+        } catch (error) {
+            console.error("Error handling external message:", error);
+        }
+    }
+
+    /**
+     * 处理自定义事件
+     */
+    private handleCustomEvent(event: CustomEvent) {
+        try {
+            const { command, params, callback } = event.detail;
+            
+            // 执行相应的命令
+            const result = this.executeMCPCommand(command, params);
+            
+            // 如果提供了回调函数，调用它
+            if (callback && typeof callback === 'function') {
+                callback(result);
+            }
+        } catch (error) {
+            console.error("Error handling custom event:", error);
+        }
+    }
+
+    /**
+     * 处理SiYuan URL
+     */
+    private handleSiyuanURL(url: URL) {
+        try {
+            const pathParts = url.pathname.split('/');
+            const command = pathParts[2];
+            const params = Object.fromEntries(url.searchParams);
+            
+            // 执行相应的命令
+            this.executeMCPCommand(command, params);
+        } catch (error) {
+            console.error("Error handling SiYuan URL:", error);
+        }
+    }
+
+    /**
+     * 连接到WebSocket服务器
+     */
+    private connectWebSocket(url: string) {
+        try {
+            const ws = new WebSocket(url);
+            
+            ws.onopen = () => {
+                console.log("Connected to WebSocket server");
+                this.connectedClients.add(ws);
+                
+                // 发送API信息
+                ws.send(JSON.stringify({
+                    type: 'mcp-doc-api-info',
+                    data: this.getAPIInfo()
+                }));
+            };
+            
+            ws.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    if (data.type === 'mcp-doc-api-call') {
+                        const { command, params, id } = data;
+                        const result = this.executeMCPCommand(command, params);
+                        
+                        // 返回结果
+                        ws.send(JSON.stringify({
+                            type: 'mcp-doc-api-response',
+                            id: id,
+                            result: result
+                        }));
+                    }
+                } catch (error) {
+                    console.error("Error handling WebSocket message:", error);
+                }
+            };
+            
+            ws.onclose = () => {
+                console.log("Disconnected from WebSocket server");
+                this.connectedClients.delete(ws);
+            };
+            
+            ws.onerror = (error) => {
+                console.error("WebSocket error:", error);
+            };
+            
+            return ws;
+        } catch (error) {
+            console.error("Failed to connect to WebSocket server:", error);
+            return null;
+        }
+    }
+
+    /**
+     * 注册全局事件监听
+     */
+    private registerGlobalEvent() {
+        // 监听自定义事件
+        document.addEventListener('mcp-doc-api-call', (event: CustomEvent) => {
+            const { detail } = event;
+            this.executeMCPCommand(detail.command, detail.params);
+        });
+    }
+
+    /**
+     * 获取API信息
+     */
+    private getAPIInfo() {
+        return {
+            pluginVersion: "0.1.0",
+            apiVersion: "1.0",
+            supportedCommands: [
+                "searchDocs",
+                "downloadDoc",
+                "getDocDetail",
+                "manageDoc",
+                "createTopic",
+                "assignTopic"
+            ],
+            port: this.externalAPIPort,
+            apiBaseUrl: this.apiBaseUrl,
+            webSocketUrl: `ws://localhost:${this.externalAPIPort}`,
+            siyuanUrlPrefix: "siyuan://mcp-doc-plugin/",
+            usage: {
+                http: "http://localhost:8765/mcp-doc-plugin/[command]?param1=value1&param2=value2",
+                websocket: "ws://localhost:8765",
+                postMessage: "window.postMessage({type: 'mcp-doc-plugin', command: '[command]', params: {}, id: '123'}, '*')",
+                siyuanUrl: "siyuan://mcp-doc-plugin/[command]?param1=value1&param2=value2"
+            }
+        };
     }
 
     /**
@@ -98,6 +474,16 @@ export default class MCPDocPlugin extends Plugin {
             label: this.i18n.assignTopic,
             click: () => {
                 this.assignTopic();
+            }
+        });
+
+        menu.addSeparator();
+
+        menu.addItem({
+            icon: "iconInformation",
+            label: "API 信息",
+            click: () => {
+                this.showAPIInfo();
             }
         });
 
